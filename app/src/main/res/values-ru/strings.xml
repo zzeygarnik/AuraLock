@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="adaptive_clock_color">Адаптивные часы экрана блокировки</string>
+    <string name="adaptive_clock_description">Подстраивают цвет и компактный размер под обложку текущего трека.</string>
+    <string name="adaptive_clock_permission">Для включения разрешите доступ к системным настройкам через ADB.</string>
+</resources>
