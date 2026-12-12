@@ -2,6 +2,8 @@
 
 [Download APK](https://github.com/zzeygarnik/AuraLock/releases/latest) · Android 14+ · [Читать по-русски](README.ru.md)
 
+Mainly for Google Pixel. No tests on other devices yet.
+
 Play a song and its cover becomes your lock screen. AuraLock picks the background colors from the artwork and puts the track title and seek bar above the fingerprint reader. Playback buttons sit below it, leaving the middle free for your thumb.
 
 Pause and the cover stays. End the playback session and your photo comes back.
