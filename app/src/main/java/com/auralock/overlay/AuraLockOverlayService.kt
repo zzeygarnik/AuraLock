@@ -89,6 +89,17 @@ class AuraLockOverlayService : AccessibilityService() {
         serviceScope.launch { settings.geometry.collect { refresh() } }
         serviceScope.launch { LockscreenSignalBus.wallpaperSignals.collect { refresh() } }
         serviceScope.launch {
+            LockscreenSignalBus.lockWallpaperVisible.collect { visible ->
+                if (visible == false) {
+                    // Occluded lockscreen (e.g., Camera) or screen off: drop stale transient state.
+                    systemSurface = SystemSurface.LOCKSCREEN
+                    pixelBackWindow = -1
+                    cancelOutsideTimeout()
+                }
+                refresh()
+            }
+        }
+        serviceScope.launch {
             LockscreenSignalBus.lockWallpaperShown.collect {
                 // Keyguard can appear while the display stays interactive, with no SCREEN_ON broadcast.
                 if (awaitingRelock && power.isInteractive && keyguard.isKeyguardLocked) {
@@ -200,7 +211,8 @@ class AuraLockOverlayService : AccessibilityService() {
     private fun refresh() {
         val track = MediaRepository.state.value as? MediaTrackState.Active
         if (scope == null || track == null || !allowsControls()) {
-            hide(animate = power.isInteractive)
+            val wallpaperHidden = LockscreenSignalBus.lockWallpaperVisible.value == false
+            hide(animate = power.isInteractive && !wallpaperHidden)
             return
         }
         val metrics = windows.maximumWindowMetrics
@@ -228,9 +240,10 @@ class AuraLockOverlayService : AccessibilityService() {
 
     private fun allowsControls(): Boolean {
         val signal = LockscreenSignalBus.wallpaperSignals.value
+        val wallpaperVisible = LockscreenSignalBus.lockWallpaperVisible.value != false
         return power.isInteractive && keyguard.isKeyguardLocked && !requestedUnlock &&
-            systemSurface == SystemSurface.LOCKSCREEN && outsideTimeout == null &&
-            !signal.keyguardLeaving && !signal.zoomed
+            wallpaperVisible && systemSurface == SystemSurface.LOCKSCREEN &&
+            outsideTimeout == null && !signal.keyguardLeaving && !signal.zoomed
     }
 
     private fun attach(layout: LockscreenLayout, controlsBottom: Int): Panels? {
@@ -349,7 +362,7 @@ class AuraLockOverlayService : AccessibilityService() {
         } else if (timer?.isActive != true) {
             timer = scope?.launch {
                 while (isActive && shouldTick()) {
-                    delay(1_000L)
+                    delay(panels?.info?.nextProgressDelayMs() ?: 1_000L)
                     if (shouldTick()) panels?.info?.updateProgress()
                 }
             }

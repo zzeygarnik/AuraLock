@@ -14,8 +14,8 @@ android {
         applicationId = "com.auralock"
         minSdk = 34
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.4.3"
+        versionCode = 9
+        versionName = "0.4.5"
     }
 
     buildFeatures {
@@ -45,4 +45,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.4")
     implementation("androidx.palette:palette-ktx:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    testImplementation("junit:junit:4.13.2")
 }

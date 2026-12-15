@@ -180,7 +180,12 @@ class AuraNotificationListenerService : NotificationListenerService() {
             if (sameTrack == null) preparedArtwork = Artwork()
             if (sources.isNotEmpty()) {
                 artworkJob = scope.launch {
-                    sources.loadArtwork(this@AuraNotificationListenerService, track.packageName, ::publishArtwork)
+                    sources.loadArtwork(
+                        this@AuraNotificationListenerService,
+                        track.packageName,
+                        ::publishArtwork,
+                        ::clearArtwork,
+                    )
                 }
             }
         }
@@ -202,6 +207,12 @@ class AuraNotificationListenerService : NotificationListenerService() {
             Log.d("AuraArtwork", image.debugInfo)
         }
         preparedArtwork = Artwork(if (samePixels) oldBitmap else bitmap, colors, image.debugInfo)
+        publishTrack()
+    }
+
+    private fun clearArtwork() {
+        if (preparedArtwork.bitmap == null && preparedArtwork.debugInfo.isEmpty()) return
+        preparedArtwork = Artwork()
         publishTrack()
     }
 
@@ -247,8 +258,13 @@ class AuraNotificationListenerService : NotificationListenerService() {
 
         override fun onPlaybackStateChanged(state: PlaybackState?) {
             if (sessions[token] !== this) return
+            val previousState = playback?.state
             playback = state
-            refreshTrack()
+            val retryArtwork = selected?.token == token &&
+                state?.state != previousState &&
+                state?.state == PlaybackState.STATE_PLAYING &&
+                preparedArtwork.bitmap == null
+            refreshTrack(reloadLocalArtwork = retryArtwork)
         }
 
         override fun onSessionDestroyed() {
@@ -274,10 +290,17 @@ class AuraNotificationListenerService : NotificationListenerService() {
         val playback: PlaybackState?,
         val key: String = "",
     ) {
-        fun isSameTrackAs(previous: Track): Boolean =
-            token == previous.token && !mediaId.conflictsWith(previous.mediaId) &&
-                !title.conflictsWith(previous.title) && !artist.conflictsWith(previous.artist) &&
-                !album.conflictsWith(previous.album)
+        fun isSameTrackAs(previous: Track): Boolean = isSameTrackMetadata(
+            sameToken = token == previous.token,
+            mediaId = mediaId,
+            previousMediaId = previous.mediaId,
+            title = title,
+            previousTitle = previous.title,
+            artist = artist,
+            previousArtist = previous.artist,
+            album = album,
+            previousAlbum = previous.album,
+        )
 
         fun fillMissingFrom(previous: Track): Track = copy(
             mediaId = mediaId.ifBlank { previous.mediaId },
@@ -288,9 +311,6 @@ class AuraNotificationListenerService : NotificationListenerService() {
             durationMs = durationMs.takeIf { it > 0 } ?: previous.durationMs,
             key = previous.key,
         )
-
-        private fun String.conflictsWith(other: String): Boolean =
-            isNotBlank() && other.isNotBlank() && this != other
     }
 
     private data class Artwork(
@@ -305,11 +325,15 @@ class AuraNotificationListenerService : NotificationListenerService() {
         val title: String,
         val sources: List<ArtworkSource>,
     ) {
-        fun matches(track: Track): Boolean = packageName == track.packageName && when {
-            token != null -> token == track.token
-            title.isNotBlank() -> title.equals(track.title, ignoreCase = true)
-            else -> true // Tokenless transport notification with no title to correlate.
-        }
+        fun matches(track: Track): Boolean = notificationMatchesTrack(
+            notificationPackage = packageName,
+            hasToken = token != null,
+            tokenMatches = token == track.token,
+            notificationTitle = title,
+            trackPackage = track.packageName,
+            trackTitle = track.title,
+            trackArtist = track.artist,
+        )
     }
 
     private companion object {
@@ -320,4 +344,55 @@ class AuraNotificationListenerService : NotificationListenerService() {
             PlaybackState.STATE_REWINDING,
         )
     }
+}
+
+internal fun isSameTrackMetadata(
+    sameToken: Boolean,
+    mediaId: String,
+    previousMediaId: String,
+    title: String,
+    previousTitle: String,
+    artist: String,
+    previousArtist: String,
+    album: String,
+    previousAlbum: String,
+): Boolean = sameToken &&
+    !mediaId.conflictsWith(previousMediaId) &&
+    !title.conflictsWith(previousTitle) &&
+    !artist.conflictsWith(previousArtist) &&
+    !album.conflictsWith(previousAlbum)
+
+private fun String.conflictsWith(other: String): Boolean =
+    isNotBlank() && other.isNotBlank() && this != other
+
+internal fun notificationMatchesTrack(
+    notificationPackage: String,
+    hasToken: Boolean,
+    tokenMatches: Boolean,
+    notificationTitle: String,
+    trackPackage: String,
+    trackTitle: String,
+    trackArtist: String,
+): Boolean = notificationPackage == trackPackage && when {
+    hasToken -> tokenMatches &&
+        (notificationTitle.isBlank() || trackTitle.isBlank() || notificationTitleMatchesTrack(notificationTitle, trackTitle, trackArtist))
+    notificationTitle.isNotBlank() -> trackTitle.isNotBlank() &&
+        notificationTitleMatchesTrack(notificationTitle, trackTitle, trackArtist)
+    else -> true // Tokenless transport notification with no title to correlate.
+}
+
+internal fun notificationTitleMatchesTrack(
+    notificationTitle: String,
+    trackTitle: String,
+    trackArtist: String,
+): Boolean {
+    val notif = notificationTitle.trim()
+    val title = trackTitle.trim()
+    if (notif.equals(title, ignoreCase = true)) return true
+    val artist = trackArtist.trim()
+    if (artist.isEmpty()) return false
+    return notif.equals("$artist - $title", ignoreCase = true) ||
+        notif.equals("$artist — $title", ignoreCase = true) ||
+        notif.equals("$title - $artist", ignoreCase = true) ||
+        notif.equals("$title — $artist", ignoreCase = true)
 }

@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Icon
@@ -44,27 +43,39 @@ internal suspend fun List<ArtworkSource>.loadArtwork(
     context: Context,
     packageName: String,
     publish: suspend (ArtworkImage) -> Unit,
+    onPlaceholderOnly: () -> Unit = {},
 ) {
     var candidates = this
     var bestPixels = 0L
+    var sawPlaceholder = false
     for (retryDelay in artworkRetryDelays) {
         if (retryDelay > 0) delay(retryDelay)
-        val (image, pending) = candidates.loadBestArtwork(context, packageName)
+        val (image, pending, filteredPlaceholder) = candidates.loadBestArtwork(context, packageName)
+        if (filteredPlaceholder) sawPlaceholder = true
         if (image != null && image.pixels >= bestPixels) {
             bestPixels = image.pixels
             publish(image)
         }
-        if (pending.isEmpty()) return
+        if (pending.isEmpty()) {
+            if (bestPixels == 0L && sawPlaceholder) onPlaceholderOnly()
+            return
+        }
         candidates = pending
     }
+    if (bestPixels == 0L && sawPlaceholder) onPlaceholderOnly()
 }
 
-private data class ArtworkLoad(val best: ArtworkImage?, val pending: List<ArtworkSource.LocalUri>)
+private data class ArtworkLoad(
+    val best: ArtworkImage?,
+    val pending: List<ArtworkSource.LocalUri>,
+    val filteredPlaceholder: Boolean,
+)
 
 private suspend fun List<ArtworkSource>.loadBestArtwork(context: Context, packageName: String): ArtworkLoad =
     withContext(Dispatchers.IO) {
         var best: ArtworkImage? = null
         val pending = mutableListOf<ArtworkSource.LocalUri>()
+        var filteredPlaceholder = false
         for (source in this@loadBestArtwork) {
             ensureActive()
             val candidate = try {
@@ -83,11 +94,15 @@ private suspend fun List<ArtworkSource>.loadBestArtwork(context: Context, packag
                 null
             }
             if (candidate == null && source is ArtworkSource.LocalUri) pending.add(source)
-            if (candidate != null && candidate.pixels > (best?.pixels ?: 0L) &&
-                !candidate.isTelegraphPlaceholder(packageName)
-            ) best = candidate
+            if (candidate != null) {
+                if (candidate.isTelegraphPlaceholder(packageName)) {
+                    filteredPlaceholder = true
+                } else if (candidate.pixels > (best?.pixels ?: 0L)) {
+                    best = candidate
+                }
+            }
         }
-        ArtworkLoad(best, pending)
+        ArtworkLoad(best, pending, filteredPlaceholder)
     }
 
 private fun decodeUri(resolver: ContentResolver, uri: Uri, label: String): ArtworkImage {
@@ -157,11 +172,18 @@ private fun sampleScale(width: Int, height: Int) = minOf(1f, 2048f / maxOf(width
 private fun scaled(value: Int, scale: Float) = (value * scale).roundToInt().coerceAtLeast(1)
 
 private fun ArtworkImage.isTelegraphPlaceholder(packageName: String): Boolean {
-    if (packageName != "ir.ilmili.telegraph" || source != "Notification largeIcon" ||
-        bitmap.width != bitmap.height || bitmap.width !in 24..512
-    ) return false
-    val pixels = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false)
-        ?: return false else bitmap
+    if (packageName != "ir.ilmili.telegraph" || source != "Notification largeIcon") return false
+    val copied = bitmap.config == Bitmap.Config.HARDWARE
+    val pixels = if (copied) bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return false else bitmap
+    return try {
+        matchesTelegraphPlaceholder(pixels.width, pixels.height, pixels::getPixel)
+    } finally {
+        if (copied) pixels.recycle()
+    }
+}
+
+internal fun matchesTelegraphPlaceholder(width: Int, height: Int, pixelAt: (x: Int, y: Int) -> Int): Boolean {
+    if (width != height || width !in 24..512) return false
     val grid = telegraphPlaceholder.size
     for ((row, pattern) in telegraphPlaceholder.withIndex()) {
         for ((column, mark) in pattern.withIndex()) {
@@ -170,12 +192,13 @@ private fun ArtworkImage.isTelegraphPlaceholder(packageName: String): Boolean {
                 '#' -> 0x5a
                 else -> continue // Skip points near antialiased edges.
             }
-            val x = (2 * column + 1) * pixels.width / (2 * grid)
-            val y = (2 * row + 1) * pixels.height / (2 * grid)
-            val pixel = pixels.getPixel(x, y)
-            if (abs(Color.red(pixel) - shade) > 8 || abs(Color.green(pixel) - shade) > 8 ||
-                abs(Color.blue(pixel) - shade) > 8
-            ) return false
+            val x = (2 * column + 1) * width / (2 * grid)
+            val y = (2 * row + 1) * height / (2 * grid)
+            val pixel = pixelAt(x, y)
+            val r = (pixel ushr 16) and 0xFF
+            val g = (pixel ushr 8) and 0xFF
+            val b = pixel and 0xFF
+            if (abs(r - shade) > 8 || abs(g - shade) > 8 || abs(b - shade) > 8) return false
         }
     }
     return true

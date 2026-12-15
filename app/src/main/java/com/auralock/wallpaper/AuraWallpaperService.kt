@@ -58,6 +58,7 @@ class AuraWallpaperService : WallpaperService() {
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             setOffsetNotificationsEnabled(false)
+            syncLockWallpaperVisibility(isVisible)
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -81,8 +82,8 @@ class AuraWallpaperService : WallpaperService() {
 
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
+            syncLockWallpaperVisibility(visible)
             if (visible) {
-                if (showsOnLockscreen()) LockscreenSignalBus.lockWallpaperBecameVisible()
                 observeScenes(showImmediately = true)
                 prepareRenderer()
                 drawFrame(System.nanoTime())
@@ -96,6 +97,11 @@ class AuraWallpaperService : WallpaperService() {
             } else {
                 stopDrawing()
             }
+        }
+
+        override fun onWallpaperFlagsChanged(which: Int) {
+            super.onWallpaperFlagsChanged(which)
+            syncLockWallpaperVisibility(isVisible)
         }
 
         override fun onCommand(action: String?, x: Int, y: Int, z: Int, extras: Bundle?, resultRequested: Boolean): Bundle? {
@@ -114,6 +120,10 @@ class AuraWallpaperService : WallpaperService() {
 
         private fun showsOnLockscreen() = !isPreview && (wallpaperFlags and WallpaperManager.FLAG_LOCK) != 0
 
+        private fun syncLockWallpaperVisibility(visible: Boolean) {
+            LockscreenSignalBus.updateLockWallpaper(this, showsOnLockscreen(), visible)
+        }
+
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             viewport = null
             stopDrawing()
@@ -122,6 +132,7 @@ class AuraWallpaperService : WallpaperService() {
         }
 
         override fun onDestroy() {
+            LockscreenSignalBus.unregisterLockWallpaper(this)
             stopDrawing()
             scope.cancel()
             renderer.clear()
